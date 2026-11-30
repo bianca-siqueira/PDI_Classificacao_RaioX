@@ -4,7 +4,7 @@ Frontend PulmoScan com o logo e a paleta propostos, conectado ao treinamento Ten
 
 A base declarada no README original do grupo é a [COVID-19 Radiography Database](https://www.kaggle.com/datasets/tawsifurrahman/covid19-radiography-database/data). Imagens e pesos não estão incluídos nesta entrega.
 
-## Arquivos para colocar no GitHub
+## Organização do arquivos 
 
 ```text
 main.py              treinamento do grupo, com correções pontuais
