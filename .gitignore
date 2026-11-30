@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.mpl-cache/
+Dataset_PDI/
+models/
+*.zip
+*.keras
+.env
+.env.*
