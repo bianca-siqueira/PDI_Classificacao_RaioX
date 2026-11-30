@@ -1,7 +1,8 @@
-import cv2
 import numpy as np
 import random
-import os
+import hashlib
+import json
+from pathlib import Path
 import pandas as pd
 from sklearn.model_selection import train_test_split
 import tensorflow as tf
@@ -9,37 +10,47 @@ from tensorflow.keras import layers, models
 from tensorflow.keras.applications import MobileNetV2
 from tensorflow.keras.callbacks import EarlyStopping
 from sklearn.metrics import classification_report, confusion_matrix
+from app import CLASSES, DISPLAY_CLASSES, PROCESSING, decode_image, preprocess_gray
 
-PASTA_BASE = "Dataset_PDI"
-# Define quantas imagens por classe a IA vai usar para treinar
+ROOT = Path(__file__).resolve().parent
+PASTA_BASE = ROOT / "Dataset_PDI"
+# Total de imagens por classe, somando treino, validação e teste
 QUANTIDADE_CLASSE = 200
-CLASSES = ["Covid", "Normal", "Outros", "Viral Pneumonia"]
 mapa_classes = {nome: i for i, nome in enumerate(CLASSES)}
 
-qtd_sorteio = 200
-limite_maximo = 600
+# Pastas reais da base; os arquivos mantêm seus nomes originais.
+PASTAS = {"Covid": "Covid", "Normal": "Normal", "Outros": "Outros", "Viral Pneumonia": "Pneumonia_Viral"}
 
 
-# sorteia 200 numeros aleatorios de 1 até 600
-# Os numeros sorteados são os numeros das fotos que vamos pegar
-# abre a pasta de cada classe e pega a foto que tenha o nome: classe+"-"numero_sorteado
-# faz isso para cada classe
 def selecao_fotos(classes):
-    dados = []  # lista local para não acumular fotos antigas se chamar a função de novo
-
+    if list(classes) != CLASSES:
+        raise ValueError("Utilize as quatro classes na ordem original do projeto.")
+    if QUANTIDADE_CLASSE < 10:
+        raise ValueError("Use pelo menos dez imagens únicas por classe.")
+    dados = []
+    vistos = {}
+    rng = random.Random(42)
     for classe in classes:
-        pasta = os.path.join(PASTA_BASE, classe)
-        numeros_sort = random.sample(range(1, limite_maximo + 1), qtd_sorteio)
-        arquivos_na_pasta = os.listdir(pasta)
-        prefixo = f"{classe.lower()}-"  # concatena o nome da classe com o -
-
-        for num in numeros_sort:
-            caminho = os.path.join(PASTA_BASE, classe, f"{classe}-{num}.png")
-            if os.path.exists(caminho):
-                dados.append({
-                    "caminho": caminho,
-                    "classe": classe
-                })
+        pasta = Path(PASTA_BASE) / PASTAS[classe]
+        if not pasta.is_dir():
+            raise ValueError(f"Pasta não encontrada: {pasta}. Extraia a base em Dataset_PDI.")
+        arquivos = sorted(p for p in pasta.iterdir() if p.suffix.lower() in {".png", ".jpg", ".jpeg"})
+        rng.shuffle(arquivos)
+        selecionadas = 0
+        for caminho in arquivos:
+            gray, _ = decode_image(caminho.read_bytes())
+            pixel_hash = hashlib.sha256(str(gray.shape).encode() + gray.tobytes()).hexdigest()
+            if pixel_hash in vistos:
+                if vistos[pixel_hash] != classe:
+                    raise ValueError("Uma imagem selecionada possui rótulos conflitantes.")
+                continue
+            vistos[pixel_hash] = classe
+            dados.append({"caminho": str(caminho), "classe": classe, "pixel_hash": pixel_hash})
+            selecionadas += 1
+            if selecionadas == QUANTIDADE_CLASSE:
+                break
+        if selecionadas != QUANTIDADE_CLASSE:
+            raise ValueError(f"{classe}: apenas {selecionadas} imagens únicas; esperadas {QUANTIDADE_CLASSE}.")
 
     df = pd.DataFrame(dados)
     print("Total de fotos encontradas: ", len(df))
@@ -81,25 +92,9 @@ def processar_conjunto(conjunto):
 
 
 def pre_processamento(caminho_img):
-    # Carregar as imagens em escala de cinza
-    img_cinza = cv2.imread(caminho_img, cv2.IMREAD_GRAYSCALE)
-    if img_cinza is None:
-        raise ValueError(f"Não foi possível carregar essa imagem: {caminho_img}")
-
-    # Redimensiona p/ o tamanho padrão(224x224)
-    img_redimensionada = cv2.resize(img_cinza, (224, 224), interpolation=cv2.INTER_AREA)
-
-    # Aplica CLAHE (Equalização Adaptativa de Histograma Limitada por Contraste)-> realça o contraste
-    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-    img_clahe = clahe.apply(img_redimensionada)
-
-    # Converte do cinza para RGB
-    img_3canais = cv2.cvtColor(img_clahe, cv2.COLOR_GRAY2RGB)
-
-    # Normaliza os valores dos pixels de [0, 255] para [0.0, 1.0]
-    img_normalizada = img_3canais.astype(np.float32) / 255.0
-
-    return img_normalizada, img_redimensionada, img_clahe
+    # Mesma entrada da API: cinza -> resize -> CLAHE -> RGB -> normalização [-1,1].
+    gray, _ = decode_image(Path(caminho_img).read_bytes())
+    return preprocess_gray(gray)
 
 
 ########################################
@@ -113,7 +108,7 @@ lote = 16
 def modelo_treinar(x_treino, y_treino, x_validacao, y_validacao, epocas, num_classes, lote):
     # Rede CNN de base, mobile net, recebe imagens de dimensaão 224 altura/largura e 3 canais de cor
     # include_top = False: consigo prever minhas proprias camadas
-    base = MobileNetV2(input_shape=(224, 224, 3), include_top=False, weights="imagenet")
+    base = MobileNetV2(input_shape=(224, 224, 3), include_top=False, weights="imagenet", name="backbone")
     # Congela o que o mobileNet já consegue identificar (bordas,sombras e texturas )
     # Bom deixar "congelada" para não perder o treinamento que o mobile net já tem sobre sombras e etc
     base.trainable = False
@@ -124,9 +119,9 @@ def modelo_treinar(x_treino, y_treino, x_validacao, y_validacao, epocas, num_cla
     # Devolve a probabilidade de cada uma das classes
     modelo = models.Sequential([
         base,
-        layers.GlobalAveragePooling2D(),
-        layers.Dropout(0.3),
-        layers.Dense(num_classes, activation="softmax")
+        layers.GlobalAveragePooling2D(name="pool"),
+        layers.Dropout(0.3, name="dropout"),
+        layers.Dense(num_classes, activation="softmax", name="classificacao")
     ])
 
     # Compila o modelo, utiliza o otimizador adam que ajusta os pesos durante o treinamento
@@ -175,51 +170,20 @@ def avaliar_modelo(modelo, x_teste, y_teste, classes, lote):
 
 
 if __name__ == "__main__":
+    tf.keras.utils.set_random_seed(42)
     df_dividido = selecao_fotos(CLASSES)
-
-    caminho_teste = "Dataset_PDI/Covid/COVID-1.png"
-    try:
-        # Transforma os conjuntos divididos em arrays prontos para o modelo
-        x_treino, y_treino = processar_conjunto(df_dividido["treino"])
-        x_validacao, y_validacao = processar_conjunto(df_dividido["validacao"])
-        x_teste, y_teste = processar_conjunto(df_dividido["teste"])
-
-        print("Shapes|| Treino:", x_treino.shape, "| Val:", x_validacao.shape, "| Teste:", x_teste.shape)
-
-        # Treina o modelo
-        modelo = modelo_treinar(
-            x_treino, y_treino,
-            x_validacao, y_validacao,
-            epocas, num_classes, lote
-        )
-
-        # Avalia o modelo no conjunto de teste e exibe no terminal
-        avaliar_modelo(modelo, x_teste, y_teste, CLASSES, lote)
-
-        """"    
-            tensor_final, original_redim, com_clahe = pre_processamento(caminho_teste)
-    
-            #Informações para checar se está certo
-            print(" -- Pré processamento da imagem --")
-            print(f"Shape: {tensor_final.shape}")              #(224, 224, 3)
-            print(f"Tipo de dado: {tensor_final.dtype}")       #float32
-            print(f"Valor mínimo: {tensor_final.min():.4f}")   # >= 0.0
-            print(f"Valor máximo: {tensor_final.max():.4f}")   # <= 1.0
-    
-            #Plot de comparação -> antes VS depois
-            fig, axes = plt.subplots(1, 2, figsize=(10, 5))
-            
-            axes[0].imshow(original_redim, cmap="gray")
-            axes[0].set_title("Original")
-            axes[0].axis("off")
-    
-            axes[1].imshow(com_clahe, cmap="gray")
-            axes[1].set_title("Após Filtro CLAHE")
-            axes[1].axis("off")
-    
-            plt.tight_layout()
-            plt.show()
-        """
-
-    except Exception as e:
-        print(f"Erro na validação: {e}")
+    destino = ROOT / "models"
+    destino.mkdir(exist_ok=True)
+    pd.concat([frame.assign(particao=nome) for nome, frame in df_dividido.items()]).to_csv(
+        destino / "divisao.csv", index=False)
+    x_treino, y_treino = processar_conjunto(df_dividido["treino"])
+    x_validacao, y_validacao = processar_conjunto(df_dividido["validacao"])
+    x_teste, y_teste = processar_conjunto(df_dividido["teste"])
+    print("Shapes|| Treino:", x_treino.shape, "| Val:", x_validacao.shape, "| Teste:", x_teste.shape)
+    modelo = modelo_treinar(x_treino, y_treino, x_validacao, y_validacao, epocas, num_classes, lote)
+    modelo.save(destino / "best_model.keras")
+    metadata = {"schema_version": 2, "backend": "tensorflow-mobilenetv2", "classes": DISPLAY_CLASSES,
+                "training_classes": CLASSES, "processing": PROCESSING}
+    (destino / "best_model.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+    avaliar_modelo(modelo, x_teste, y_teste, CLASSES, lote)
+    print("Modelo salvo em models. Reinicie INICIAR.bat para classificar pela interface.")
