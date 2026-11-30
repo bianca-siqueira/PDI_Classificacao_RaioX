@@ -24,15 +24,53 @@ Envie o conteúdo desta pasta para a raiz de uma nova branch do repositório. O 
 
 ## Rodar a interface
 
-Com Python 3.12 ou 3.11 instalado, execute **INICIAR.bat** e abra **http://127.0.0.1:8000**. Mantenha a janela do servidor aberta; Ctrl+C encerra. Na primeira execução, o iniciador cria o ambiente e instala as dependências pela internet.
+Com Python 3.11, 3.12 ou 3.13 instalado, execute **INICIAR.bat** e abra **http://127.0.0.1:8000**. O iniciador procura o Python pelo launcher `py` e pelo comando `python`. Mantenha a janela do servidor aberta; Ctrl+C encerra. Na primeira execução, ele cria o ambiente e instala as dependências pela internet.
 
-Comandos equivalentes no PowerShell:
+### Pelo PowerShell
+
+Abra o PowerShell na pasta que contém `app.py` e `requirements.txt`. Execute **um comando por vez** e aguarde cada um terminar antes de continuar.
+
+1. Confira o Python disponível:
 
 ```powershell
-py -3.12 -m venv .venv
+python --version
+```
+
+No computador usado para verificar a instalação, esse comando encontrou **Python 3.13.2**. O comando `py -3.12` falhou porque essa versão não estava instalada ou registrada no launcher.
+
+2. Crie o ambiente virtual usando o Python instalado:
+
+```powershell
+python -m venv .venv
+```
+
+3. Depois que a criação terminar sem erro, instale as dependências:
+
+```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+4. Inicie a aplicação:
+
+```powershell
 .\.venv\Scripts\python.exe app.py
 ```
+
+5. Abra **http://127.0.0.1:8000** no navegador e mantenha o PowerShell aberto. Para encerrar o servidor, pressione **Ctrl+C**. Em outras execuções, com o ambiente já preparado, basta repetir o comando da etapa 4 ou executar `INICIAR.bat`.
+
+### Erros de instalação mais comuns
+
+**"No suitable Python runtime found" ao executar `py -3.12`:** confira `python --version` e use `python -m venv .venv` com Python 3.11 a 3.13. Uma instalação acessível por `python` pode não estar registrada no launcher `py`.
+
+**".venv\\Scripts\\python.exe não é reconhecido":** a criação do ambiente virtual não terminou com sucesso ou o PowerShell está em outra pasta. Volte à pasta que contém `app.py`, execute `python -m venv .venv` e continue somente após esse comando terminar sem erro. Você pode conferir o arquivo criado com:
+
+```powershell
+Test-Path .\.venv\Scripts\python.exe
+```
+
+O resultado deve ser `True`. Se aparecer `False`, confira a mensagem do comando que cria o ambiente antes de tentar instalar as dependências.
+
+### Linux/macOS e outra porta
 
 Linux/macOS: use `python3 -m venv .venv`, `.venv/bin/python -m pip install -r requirements.txt` e `.venv/bin/python app.py`. Outra porta: `python app.py --port 8001`.
 
